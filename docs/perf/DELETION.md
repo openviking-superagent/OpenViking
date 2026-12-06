@@ -119,3 +119,47 @@ A+B+C 加起来约 90k，还差 32k 才到 122k；要过线必须再动一个核
 再把 `session/train` 和旧远程 project 的测试一起删，保留 `storage/session/server/parse`
 的核心路径；这样不会碰检索、记忆、HTTP API 和解析主链路。要真到 50%，需要
 owner 明确“哪些产品能力可以不要”，否则只能停在 65k 左右。
+
+## 6. Round 4：实际执行的 core-only 瘦身
+
+按“core-only 仓库”的界定执行，删除前先打了 tag `pre-core-slim`（指向删除前的
+HEAD），任何被删目录都可以用 `git checkout pre-core-slim -- <path>` 取回。
+
+删除范围：
+
+| 目录/文件 | 行数 | 说明 |
+|---|---:|---|
+| `docs/`（保留 `docs/perf/`） | ~326k | 用户文档、图片、多语言 README |
+| `examples/` | ~202k | 各宿主插件示例 |
+| `web-studio/` | ~156k | Studio SPA 源码 |
+| `superagent/` | ~148k | 独立 SuperAgent 产品 |
+| `bot/` | ~62k Python（含资产更多） | VikingBot 产品 |
+| `benchmark/`（保留 `perf_baseline/`） | ~56k | 各评测套件 |
+| `sdk/` | ~21k | Python SDK 源码（运行时仍依赖 PyPI 的 `openviking-sdk`） |
+| `openviking_gateway/` | ~10k | 嵌入式 Gateway |
+| `openviking/eval/`、`openviking/usage_reporter/` | ~5k | 评测录制、用量上报 |
+| `scripts/` 之外的非核心文件、`agent-plugins/`、`integrations/`、`deploy/`、`npm/`、`.github/` | ~30k | 集成、部署、CI |
+
+结果：
+
+- 删除前 tracked 行数约 1,624,664；删除后约 788,419；**删除 51.5%**；
+- 文件数 6,236 → 2,417；
+- 保留 `openviking/` 核心运行时、`openviking_cli/`、`crates/`、`src/`、
+  `third_party/`、`tests/`、`benchmark/perf_baseline/`、`docs/perf/`、`scripts/build_support`。
+
+为让 core-only 仓库可导入，做了三处兼容修改：
+
+1. `openviking_cli/utils/config/openviking_gateway_config.py` 改为惰性
+   `EmbeddedGatewayConfig`，旧 `ov.conf` 的 `gateway` 段仍能解析但被忽略；
+2. `openviking/server/app.py` 的 gateway 挂载常量改为本地 `/gateway`，不再 import
+   被删的 `openviking_gateway`；
+3. `setup.py` / `pyproject.toml` 去掉 `vikingbot`、`openviking_gateway` 的脚本、
+   package-data 和打包目录。
+
+回归：`tests/retrieve` + `tests/property` + `tests/parse` 共 939 passed、1 个
+环境相关的 Big5 用例失败、1 xfailed；全量 collect 10937 个用例，2 个
+collection error（缺 C++ 引擎 / 可选依赖，删除前就存在）。核心
+`import openviking`、`openviking.server.app.create_app` 正常。
+
+这不是“零功能删除”：Studio、Bot、Gateway、SDK 源码、评测和文档都不在这个
+分支了。`pre-core-slim` tag 是恢复点。

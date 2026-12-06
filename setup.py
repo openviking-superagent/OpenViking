@@ -527,19 +527,6 @@ class OpenVikingBuildPy(build_py):
         _build_web_studio()
         write_system_assets_manifest(SETUP_DIR / "openviking" / "system_assets")
         super().run()
-        package_root = Path(self.build_lib) / "vikingbot"
-        for asset_name in ("workspace", "bridge"):
-            source = SETUP_DIR / "bot" / asset_name
-            if not source.is_dir():
-                raise FileNotFoundError(f"required VikingBot asset directory not found: {source}")
-            destination = package_root / asset_name
-            if destination.exists():
-                shutil.rmtree(destination)
-            shutil.copytree(
-                source,
-                destination,
-                ignore=shutil.ignore_patterns("node_modules", "dist", "__pycache__", "*.pyc"),
-            )
 
 
 class OpenVikingSdist(sdist):
@@ -591,7 +578,6 @@ setup(
     ),
     cmdclass=cmdclass,
     package_data={
-        "openviking_gateway": ["client-rules.json"],
         "openviking.scheduling.expiry": ["lua/*.lua"],
         "openviking": [
             "lib/ragfs_python*.so",
@@ -606,10 +592,6 @@ setup(
             "web_studio/dist/**/*",
             "storage/vectordb/engine/*.abi3.so",
             "storage/vectordb/engine/*.pyd",
-        ],
-        "vikingbot": [
-            "workspace/**/*",
-            "bridge/**/*",
         ],
     },
     include_package_data=True,

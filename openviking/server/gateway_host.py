@@ -45,6 +45,7 @@ def create_embedded_gateway(openviking_config, server_config, service_source):
     config = openviking_config.gateway
     if not config.enabled:
         return None
+    raise RuntimeError("the embedded gateway is not part of this core-only build")
     from openviking.crypto.config import bootstrap_encryption
     from openviking.utils.agfs_utils import _run_coro_blocking
     from openviking_gateway.app import create_app

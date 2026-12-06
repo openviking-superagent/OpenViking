@@ -71,7 +71,7 @@ from openviking_cli.utils.config import (
     resolve_config_path,
 )
 from openviking_cli.utils.logger import init_otel_log_handler_from_server_config
-from openviking_gateway.config import MOUNT_PATH as GATEWAY_MOUNT_PATH
+GATEWAY_MOUNT_PATH = "/gateway"
 
 logger = get_logger(__name__)
 
@@ -452,10 +452,7 @@ def create_app(
                 await stack.enter_async_context(gateway.router.lifespan_context(gateway))
             if service is not None:
                 await _initialize_runtime_state(app, service, config)
-            if gateway is not None and config.get_effective_auth_mode() == "dev":
-                from openviking_gateway.app import seed_defaults
-
-                await seed_defaults(gateway, "default")
+            # The embedded gateway product is not part of this core-only build.
             yield
 
         # Cleanup

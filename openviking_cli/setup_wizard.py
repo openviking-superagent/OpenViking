@@ -1904,7 +1904,7 @@ def _wizard_gateway(
     server: dict[str, Any], current: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     """Enable the gateway on the server port and choose who may configure it."""
-    from openviking_gateway.config import EmbeddedGatewayConfig
+    from openviking_cli.utils.config.openviking_gateway_config import EmbeddedGatewayConfig
 
     # Settings the embedded gateway no longer reads are dropped on save.
     removed = EmbeddedGatewayConfig.removed_fields
