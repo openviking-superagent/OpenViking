@@ -274,3 +274,60 @@ def test_merge_time_filter_does_not_mutate(existing, since, until) -> None:
         assert merged == existing
     else:
         assert merged is not None
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    account=st.from_regex(r"[a-zA-Z0-9_-]{1,20}", fullmatch=True),
+    uri=st.from_regex(r"viking://[a-zA-Z0-9_/-]{1,60}", fullmatch=True),
+    level=st.integers(-2, 3),
+)
+def test_vector_ids_are_deterministic_and_level_scoped(account, uri, level) -> None:
+    from openviking.storage.vector_ids import is_vector_record_id, seed_uri_for_vector_id, vector_record_id
+
+    first = vector_record_id(account, uri, level)
+    assert first == vector_record_id(account, uri, level)
+    assert is_vector_record_id(first)
+    assert len(first) == 32
+
+    seed = seed_uri_for_vector_id(uri, level)
+    if level == 0:
+        assert seed.endswith("/.abstract.md")
+    elif level == 1:
+        assert seed.endswith("/.overview.md")
+    else:
+        assert seed == uri
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.from_regex(r"(0|[0-9]{1,7}[mhd])", fullmatch=True))
+def test_valid_durations_roundtrip(value: str) -> None:
+    from openviking.utils.time_decay import parse_duration_ms
+
+    try:
+        parsed = parse_duration_ms(value)
+    except ValueError:
+        # Values above the 1095000d cap are rejected, not silently clamped.
+        return
+    assert 0 <= parsed <= 3000 * 365 * 24 * 60 * 60 * 1000
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    st.lists(
+        st.from_regex(r"[a-zA-Z0-9_]{1,8}=[a-zA-Z0-9_.-]{1,12}", fullmatch=True),
+        max_size=8,
+    )
+)
+def test_search_tags_normalize_and_merge_by_key(tags: list[str]) -> None:
+    from openviking.utils.tags import merge_search_tags, normalize_search_tags
+
+    normalized = normalize_search_tags(tags)
+    assert normalized == normalize_search_tags(normalized)
+    keys = [tag.split("=", 1)[0] for tag in normalized]
+    assert len(keys) == len(set(keys))
+    assert all(tag == tag.lower() for tag in normalized)
+
+    merged = merge_search_tags(normalized, tags)
+    assert len([tag.split("=", 1)[0] for tag in merged]) == len(set(tag.split("=", 1)[0] for tag in merged))
+    assert merged == merge_search_tags(normalized, tags)

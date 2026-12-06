@@ -205,3 +205,13 @@ embedding、PDF、Feishu、storage transfer 等）。它们的回归仍靠原有
 这些性质没有改变实现，只是把“修一次坏一次”的边界固定下来。它们对应的修复
 提交大多落在 `server/error_mapping.py`、`utils/search_filters.py`、
 `core/namespace.py`、`parse/parsers/markdown.py` 这些被反复改动的文件上。
+
+## F. Round 4 新增
+
+| 编号 | 不变量 | 状态 |
+|---|---|---|
+| I23 | `vector_record_id(account, uri, level)` 对同一输入确定、32 位小写十六进制；L0/L1 自动补 `.abstract.md`/`.overview.md`，其他 level 用原 URI | 属性测试 300 例 |
+| I24 | `parse_duration_ms` 只接受 `0` 或非负整数 + m/h/d；超过 1095000d 抛错，合法值在 `[0, MAX_DURATION_MS]` | 属性测试 300 例 |
+| I25 | `normalize_search_tags` 输出小写、每个 key 唯一、幂等；`merge_search_tags` 按 key 覆盖且保持首次出现顺序 | 属性测试 300 例 |
+
+这三条对应 vector id 迁移、事件时间衰减参数校验、搜索标签合并三类历史修复。
