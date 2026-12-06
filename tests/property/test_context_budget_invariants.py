@@ -145,3 +145,24 @@ def test_render_context_envelope_cannot_be_forged_by_body() -> None:
     assert rendered.count("<memory ") == 1
     assert rendered.count("</memory>") == 1
     assert "<\\memory" in rendered
+
+
+def test_plan_cache_is_content_keyed_and_returns_independent_containers() -> None:
+    from openviking.retrieve.context_assembler import budget
+
+    candidates = [_candidate(i, "events", f"summary {i}") for i in range(6)]
+    contents = {c.base_uri: "# Summary\n" + "body " * 40 for c in candidates}
+    budget._PLAN_CACHE.clear()
+
+    first = plan_entries(candidates, contents, max_tokens=400)
+    first.entries.clear()
+    first.stats["used_tokens"] = -1
+
+    second = plan_entries(candidates, contents, max_tokens=400)
+    assert second.entries
+    assert second.stats["used_tokens"] >= 0
+
+    changed = dict(contents)
+    changed[candidates[0].base_uri] = "# Summary\nshort"
+    third = plan_entries(candidates, changed, max_tokens=400)
+    assert [entry.text for entry in third.entries] != [entry.text for entry in second.entries]

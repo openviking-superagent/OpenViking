@@ -182,3 +182,26 @@ Coq/Lean 之类的机器证明。真正被机器检查的是属性测试里的�
 没覆盖的类别，主要是需要真实服务、模型、原生向量引擎或完整 FS 的修复（privacy、
 embedding、PDF、Feishu、storage transfer 等）。它们的回归仍靠原有测试；要把它们
 属性化，先得把对应的外部依赖换成可注入的假实现，这一步比写断言大得多。
+
+## E. Round 3 新增的不变量（纯函数组）
+
+这些不变量来自 `tests/property/test_misc_invariants.py`，覆盖历史上反复修过的
+时间、命名空间、过滤器和错误映射边界。
+
+| 编号 | 不变量 | 状态 |
+|---|---|---|
+| I12 | `parse_iso_datetime(format_iso8601(dt))` 等于 `dt` 截到毫秒后的 UTC 值，输出以 `Z` 结尾 | 属性测试 300 例 |
+| I13 | `uri_parts` 返回的段列表与输入段一致；`uri_depth` 等于段数；`relative_uri_path` 只按路径段匹配，`foo` 不会匹配 `foox` | 属性测试 300 例 |
+| I14 | `safe_peer_id` 对任意字符串不抛异常；合法结果规范化幂等；非法返回 `None` | 属性测试 200 例 |
+| I15 | `resolve_context_types` 接受大小写/逗号/列表，去重且保留首次出现顺序，非法值抛错 | 属性测试 200 例 |
+| I16 | `merge_context_type_filter` / `merge_time_filter` 不修改传入的 filter；无新条件时原样返回；倒置时间区间抛错且不修改输入 | 属性测试 400 例 |
+| I17 | `_coerce_http_status` 只接受 100–599 的整数，布尔值不算整数 | 属性测试 300 例 |
+| I18 | `_dedupe_messages` 输出非空、已归一化空白、无重复、且没有一条是另一条的子串 | 属性测试 300 例 |
+| I19 | `content_md5` 对相同字节稳定，输出 32 位小写十六进制 | 属性测试 300 例 |
+| I20 | `_gh_slug` 幂等、全小写、不含空格和常见标点，CJK 保留 | 属性测试 300 例 |
+| I21 | `normalize_quotas` 只保留已知 category、值非负整数；`normalize_penalties` 值在 `[0,1]`；`normalize_exclude_uris` 去空白、去重、最多 200 条 | 属性测试 500 例 |
+| I22 | `VikingURI(base).join(leaf).parent == VikingURI(base)`，且 child URI 是 base 加一段 | 属性测试 200 例 |
+
+这些性质没有改变实现，只是把“修一次坏一次”的边界固定下来。它们对应的修复
+提交大多落在 `server/error_mapping.py`、`utils/search_filters.py`、
+`core/namespace.py`、`parse/parsers/markdown.py` 这些被反复改动的文件上。

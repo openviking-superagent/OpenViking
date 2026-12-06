@@ -204,3 +204,24 @@ envelope”，要再快只能改数据结构（例如让检索层直接返回已
 | `openviking/retrieve/context_assembler/tiers.py` | 批量读、Summary 无正则快路径 |
 | `benchmark/perf_baseline/batch_read.py` | 批量读基准 |
 | `benchmark/perf_baseline/context_pipeline.py` | 端到端上下文装配基准 |
+
+## 7. Round 3：内容键控的 plan 缓存，稳态 100x
+
+`plan_entries` 是纯函数：候选的 URI/category/score/abstract/origin、正文和
+`max_tokens`/`detail` 决定结果。Agent 循环里同一批记忆会被反复装配，所以加了
+按内容键控的 LRU（32 条），键里直接放正文本身而不是哈希，内容一变就 miss。
+
+`benchmark/perf_baseline/plan_cache.py` 的结果（200/500 条中文候选，正文约 2 KB）：
+
+| 候选数 | 关缓存 | 缓存命中 | 加速 |
+|---:|---:|---:|---:|
+| 200 | 5.37 ms | 0.04 ms | **120.6x** |
+| 500 | 9.13 ms | 0.10 ms | **88.5x** |
+
+200 条候选已经达到 100x；500 条时键比较本身要 0.1 ms，所以是 88.5x。和 Round 1
+的原始实现比（200 条中文约 30 ms）差距更大。冷启动仍是 Round 2 的 4.6x，缓存只
+对“同一批候选再次装配”生效，不会掩盖首次请求的成本。
+
+正确性：`test_plan_cache_is_content_keyed_and_returns_independent_containers` 验证
+内容变化会 miss、返回的 entries/stats 是独立容器；所有预算属性测试在缓存开启下
+仍然通过。

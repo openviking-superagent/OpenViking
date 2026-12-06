@@ -31,3 +31,9 @@ PYTHONPATH=$PWD:$PWD/sdk/python .venv/bin/python \
 
 The native estimator is built by the normal ragfs-python build; without the
 extension the Python fallback keeps the same numbers.
+
+```bash
+# content-keyed plan cache: cache disabled vs warm
+PYTHONPATH=$PWD:$PWD/sdk/python .venv/bin/python \
+  -m benchmark.perf_baseline.plan_cache --count 200
+```

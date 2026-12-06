@@ -1,0 +1,276 @@
+# Copyright (c) 2026 Beijing Volcano Engine Technology Co., Ltd.
+# SPDX-License-Identifier: AGPL-3.0
+"""Property tests for small pure helpers touched by many bug fixes.
+
+Each group generalizes fixes in its module: timestamp parsing (#6250 family),
+namespace prefix boundaries, peer-id validation, search filter merging (#6045
+family), and HTTP status coercion. The helpers are pure, so the invariants are
+cheap to check over generated inputs.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from datetime import datetime, timedelta, timezone
+
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from openviking.core.namespace import relative_uri_path, uri_depth, uri_leaf_name, uri_parts
+from openviking.core.peer_id import normalize_peer_id, safe_peer_id
+from openviking.parse.parsers.markdown import _gh_slug, _smart_stem
+from openviking.server.error_mapping import _coerce_http_status, _dedupe_messages
+from openviking.utils.content_hash import content_md5
+from openviking.utils.search_filters import merge_context_type_filter, resolve_context_types
+from openviking.utils.time_utils import format_iso8601, parse_iso_datetime
+from openviking_cli.retrieve.types import ContextType
+
+_SEGMENT = st.from_regex(r"[a-zA-Z0-9_@-]{1,20}", fullmatch=True)
+_URI_PATH = st.lists(_SEGMENT, min_size=0, max_size=6)
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    dt=st.datetimes(
+        min_value=datetime(1970, 1, 1),
+        max_value=datetime(2100, 1, 1),
+        timezones=st.timezones(),
+    )
+)
+def test_iso8601_roundtrip_to_milliseconds(dt: datetime) -> None:
+    text = format_iso8601(dt)
+    parsed = parse_iso_datetime(text)
+
+    assert text.endswith("Z")
+    assert parsed.tzinfo is not None
+    assert parsed.utcoffset() == timedelta(0)
+    # The formatter keeps milliseconds, so compare after truncating the input.
+    expected = dt.astimezone(timezone.utc).replace(microsecond=(dt.microsecond // 1000) * 1000)
+    assert parsed == expected
+
+
+@settings(max_examples=300, deadline=None)
+@given(_URI_PATH)
+def test_uri_parts_and_relative_path(segments: list[str]) -> None:
+    uri = "viking://" + "/".join(segments)
+    parts = uri_parts(uri)
+
+    assert parts == segments
+    assert uri_depth(uri) == len(segments)
+    assert uri_leaf_name(uri) == (segments[-1] if segments else "")
+    if segments:
+        root = "viking://" + "/".join(segments[: max(1, len(segments) // 2)])
+        assert relative_uri_path(root, uri) == "/".join(segments[len(uri_parts(root)) :])
+    # A sibling whose name starts with the root's leaf is not nested.
+    if segments:
+        sibling = "viking://" + "/".join(segments[:-1] + [segments[-1] + "x"])
+        assert relative_uri_path(uri, sibling) == ""
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.text(alphabet="abcXYZ_-.@ ", min_size=0, max_size=30))
+def test_safe_peer_id_never_raises(value: str) -> None:
+    result = safe_peer_id(value)
+
+    if result is not None:
+        assert normalize_peer_id(result) == result
+        assert result == value.strip()
+    assert safe_peer_id(result) == result
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.lists(st.sampled_from([c.value for c in ContextType]), min_size=1, max_size=4))
+def test_context_types_are_normalized_deduped_and_ordered(values: list[str]) -> None:
+    mixed = [value.upper() if i % 2 else value for i, value in enumerate(values)]
+    resolved = resolve_context_types(",".join(mixed))
+
+    assert resolved == list(dict.fromkeys(values))
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    existing=st.one_of(
+        st.none(),
+        st.dictionaries(
+            st.sampled_from(["op", "field", "conds"]),
+            st.one_of(st.text(max_size=10), st.lists(st.text(max_size=10), max_size=3)),
+            max_size=3,
+        ),
+    ),
+    context_type=st.one_of(st.none(), st.sampled_from([c.value for c in ContextType])),
+)
+def test_merge_context_type_filter_does_not_mutate(existing, context_type) -> None:
+    original = copy.deepcopy(existing)
+    merged = merge_context_type_filter(existing, context_type)
+
+    assert existing == original
+    if context_type is None:
+        assert merged == existing
+    else:
+        assert merged is not None
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.one_of(st.none(), st.booleans(), st.integers(-1000, 1000), st.text(max_size=8)))
+def test_http_status_coercion_range(value) -> None:
+    status = _coerce_http_status(value)
+    if status is not None:
+        assert 100 <= status <= 599
+        assert not isinstance(value, bool)
+    if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+        assert status == value
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.lists(st.text(max_size=80), max_size=10))
+def test_dedupe_messages_is_clean(messages: list[str]) -> None:
+    deduped = _dedupe_messages(messages)
+
+    assert all(message and message == " ".join(message.split()) for message in deduped)
+    assert len(deduped) == len(set(deduped))
+    # No kept message is contained in a later one.
+    for i, message in enumerate(deduped):
+        for later in deduped[i + 1 :]:
+            assert message not in later
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.binary(max_size=200))
+def test_content_md5_is_stable_and_hex(data: bytes) -> None:
+    digest = content_md5(data)
+
+    assert digest == content_md5(bytes(data))
+    assert re.fullmatch(r"[0-9a-f]{32}", digest)
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.text(max_size=60))
+def test_github_slug_is_idempotent_and_lowercase(text: str) -> None:
+    slug = _gh_slug(text)
+
+    assert slug == slug.lower()
+    assert slug == _gh_slug(slug)
+    assert " " not in slug
+    assert not any(character in slug for character in "!@#$%^&*()[]{}|\\:;\"'<>,.?/")
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    st.from_regex(r"[A-Za-z0-9_.-]{1,20}(?:\.[A-Za-z0-9]{1,5})?", fullmatch=True).filter(
+        lambda name: name not in {".", ".."}
+    )
+)
+def test_smart_stem_only_strips_known_extensions(name: str) -> None:
+    stem = _smart_stem(name)
+
+    assert stem
+    assert "/" not in stem
+    assert "\\" not in stem
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    quotas=st.one_of(
+        st.none(),
+        st.dictionaries(
+            st.sampled_from(["events", "entities", "preferences", "experiences", "resources", "skills", "bad"]),
+            st.one_of(st.integers(-5, 50), st.text(max_size=5)),
+            max_size=8,
+        ),
+    ),
+    purpose=st.one_of(st.none(), st.sampled_from(["chat", "coding", "unknown"])),
+)
+def test_normalize_quotas_keeps_known_non_negative_keys(quotas, purpose) -> None:
+    from openviking.retrieve.context_assembler.params import (
+        CATEGORY_KEYS,
+        PURPOSE_PRESETS,
+        normalize_quotas,
+    )
+
+    resolved = normalize_quotas(quotas, purpose)
+
+    if quotas is None and purpose not in PURPOSE_PRESETS:
+        assert resolved is None
+        return
+    assert resolved is not None
+    assert set(resolved) <= set(CATEGORY_KEYS)
+    assert all(isinstance(value, int) and value >= 0 for value in resolved.values())
+    if quotas is None:
+        assert resolved == PURPOSE_PRESETS[purpose]
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    value=st.one_of(
+        st.none(),
+        st.floats(-10, 10, allow_nan=False),
+        st.dictionaries(
+            st.sampled_from(["events", "entities", "preferences", "experiences", "resources", "skills", "memories", "bad"]),
+            st.floats(-10, 10, allow_nan=False),
+            max_size=8,
+        ),
+    )
+)
+def test_normalize_penalties_are_bounded(value) -> None:
+    from openviking.retrieve.context_assembler.params import (
+        DEFAULT_OTHER_PEER_PENALTIES,
+        normalize_penalties,
+    )
+
+    penalties = normalize_penalties(value)
+
+    assert set(penalties) <= set(DEFAULT_OTHER_PEER_PENALTIES)
+    assert all(0.0 <= penalty <= 1.0 for penalty in penalties.values())
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.lists(st.text(max_size=30), max_size=300))
+def test_normalize_exclude_uris_trims_limits_and_dedupes(values: list[str]) -> None:
+    from openviking.retrieve.context_assembler.params import (
+        MAX_EXCLUDE_URIS,
+        normalize_exclude_uris,
+    )
+
+    resolved = normalize_exclude_uris(values)
+
+    assert len(resolved) <= MAX_EXCLUDE_URIS
+    assert all(uri and uri == uri.strip() for uri in resolved)
+    assert resolved == normalize_exclude_uris(list(resolved))
+
+
+@settings(max_examples=200, deadline=None)
+@given(_URI_PATH.filter(lambda segments: len(segments) >= 1))
+def test_viking_uri_join_parent_roundtrip(segments: list[str]) -> None:
+    from openviking_cli.utils.uri import VikingURI
+
+    base = "viking://user/u1/" + "/".join(segments[:-1]) if len(segments) > 1 else "viking://user/u1"
+    leaf = segments[-1]
+    child = VikingURI(base).join(leaf)
+
+    assert child.parent == VikingURI(base)
+    assert child.uri == f"{base.rstrip('/')}/{leaf}"
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    st.one_of(st.none(), st.dictionaries(st.sampled_from(["op", "field"]), st.text(max_size=10), max_size=2)),
+    st.one_of(st.none(), st.sampled_from(["1h", "2d", "2026-01-01", "2026-01-01T00:00:00Z"])),
+    st.one_of(st.none(), st.sampled_from(["1h", "2d", "2026-01-02", "2026-01-02T00:00:00Z"])),
+)
+def test_merge_time_filter_does_not_mutate(existing, since, until) -> None:
+    from openviking.utils.search_filters import merge_time_filter
+
+    original = copy.deepcopy(existing)
+    try:
+        merged = merge_time_filter(existing, since=since, until=until)
+    except ValueError:
+        # An inverted relative range is rejected, but rejection must not mutate.
+        assert existing == original
+        return
+
+    assert existing == original
+    if since is None and until is None:
+        assert merged == existing
+    else:
+        assert merged is not None

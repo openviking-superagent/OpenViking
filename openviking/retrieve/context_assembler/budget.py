@@ -10,6 +10,7 @@ previous one instead of being truncated.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -22,9 +23,20 @@ from openviking.retrieve.context_assembler.params import (
     normalize_detail,
 )
 from openviking.retrieve.context_assembler.render import fragment_tokens
-from openviking.retrieve.context_assembler.tiers import abstract_substitute, tier_text, tier_window
+from openviking.retrieve.context_assembler.tiers import (
+    abstract_substitute,
+    content_uri_for,
+    tier_text,
+    tier_window,
+)
 
 SEPARATOR_TOKENS = 1
+# Agent loops often re-assemble the same candidate set turn after turn. The
+# plan is a pure function of the candidates, their body text and the budget, so
+# a content-keyed cache can skip the render/token work entirely while staying
+# exact: the key holds the text itself, not a hash.
+_PLAN_CACHE: "OrderedDict[tuple, BudgetPlan]" = OrderedDict()
+_PLAN_CACHE_MAX = 32
 
 
 @dataclass
@@ -92,6 +104,28 @@ def plan_entries(
     """Fill the budget over ``candidates`` and return the chosen tiers."""
     max_tokens = max(1, int(max_tokens))
     pins = normalize_detail(detail)
+    cache_key = (
+        max_tokens,
+        pins.scalar,
+        tuple(sorted(pins.by_category.items())),
+        tuple(
+            (
+                candidate.base_uri,
+                candidate.category,
+                candidate.score,
+                candidate.abstract,
+                candidate.origin,
+                candidate.is_directory,
+                contents.get(content_uri_for(candidate), ""),
+            )
+            for candidate in candidates
+        ),
+    )
+    cached = _PLAN_CACHE.get(cache_key)
+    if cached is not None and _PLAN_CACHE_MAX > 0:
+        _PLAN_CACHE.move_to_end(cache_key)
+        # Entries are immutable in practice, but callers own the list and stats.
+        return BudgetPlan(entries=list(cached.entries), stats=dict(cached.stats))
     cap = per_entry_cap(max_tokens, len(candidates))
     # A candidate is probed once per tier while it is placed, then again by each
     # upgrade pass. Overview extraction parses the body, so recomputing it is
@@ -203,4 +237,10 @@ def plan_entries(
             "spare_upgrades": spare_upgrades,
         },
     }
-    return BudgetPlan(entries=entries, stats=stats)
+    plan = BudgetPlan(entries=entries, stats=stats)
+    if _PLAN_CACHE_MAX > 0:
+        _PLAN_CACHE[cache_key] = plan
+        _PLAN_CACHE.move_to_end(cache_key)
+        while len(_PLAN_CACHE) > _PLAN_CACHE_MAX:
+            _PLAN_CACHE.popitem(last=False)
+    return BudgetPlan(entries=list(entries), stats=dict(stats))
