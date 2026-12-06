@@ -158,3 +158,24 @@ URI 也放不下，反而让 `spare_upgrades` 把第一条升到 full。
 Coq/Lean 之类的机器证明。真正被机器检查的是属性测试里的随机输入和固定反例。
 这不是“形式化验证”，只能算“把不变量写成可执行断言”。如果要把 I6/I7 做成
 机器证明，需要先把预算算法抽成纯函数并给出状态机模型，工作量远大于本次改动。
+
+## D. 已修复 bug → 属性测试映射
+
+`feat/vika` 上 `fix:` 开头的提交约 1,510 个，本次没有、也不可能逐个变成属性测试。
+先把有明确不变量、且能脱离模型/原生扩展运行的几类挑出来：
+
+| 修复 | 提交 | 对应的属性测试 |
+|---|---|---|
+| CRLF Markdown frontmatter 不被识别 | #6819 | `test_frontmatter_is_parsed_and_body_preserved` |
+| 嵌套 frontmatter 的 title 改错文档标题 | #5734 | `test_nested_frontmatter_does_not_change_the_body` |
+| 存储 URI 规范化 + 中文路径 | #5328 | `test_storage_uri_normalization_is_idempotent`、`test_sanitize_relative_path_is_idempotent_and_forward_slashed` |
+| Win32 保留设备名 | #4517 | `test_sanitize_segment_never_returns_empty_or_reserved` |
+| context 预算超限丢内容 | #7707 | `test_budget_is_never_exceeded`、`test_entries_have_unique_bodies_and_measured_tokens` |
+| 未用满的 quota 槽位回填 | #5679 | 未覆盖：需要构造 gather 的 quota/backfill 场景，见下 |
+| Skill 包只返回一个 entry | #5255 | `test_skill_dedupe_keeps_best_and_order` |
+| `exclude_uris` 要按子树匹配 | #5627 | `test_origin_respects_peer_path_boundaries`（边界语义） |
+| 目录/peer 前缀误判 | 多处 | `test_origin_respects_peer_path_boundaries` |
+
+没覆盖的类别，主要是需要真实服务、模型、原生向量引擎或完整 FS 的修复（privacy、
+embedding、PDF、Feishu、storage transfer 等）。它们的回归仍靠原有测试；要把它们
+属性化，先得把对应的外部依赖换成可注入的假实现，这一步比写断言大得多。
