@@ -19,6 +19,9 @@ CJK 统一表意文字及 CJK 标点/Hangul/假名等每字符 6/4 token；其�
 - 状态：属性测试 `test_estimate_matches_documented_weights` 用独立 oracle
   对 500 个随机 Unicode 串比对，全部一致。
 - 作用：任何“优化”如果改变了估算值，会让上层预算静默溢出；这条是性能改动的红线。
+- 原生路径：Round 2 在 `crates/ragfs-python` 增加了同权重的原生实现。属性测试在
+  加载原生扩展的机器上会直接走原生路径，并用 `_estimate_text_tokens_py` 作 oracle；
+  扩展不存在或字符串含 lone surrogate 时自动回退，语义不变。
 
 ### I2. 截断结果不超过预算
 
