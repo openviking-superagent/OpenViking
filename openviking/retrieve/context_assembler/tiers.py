@@ -22,6 +22,7 @@ from openviking.retrieve.context_assembler.params import (
     DEFAULT_TIER_BY_CATEGORY,
     DEPTH_CEILING_BY_CATEGORY,
     FULL_BODY_ABSTRACT_CATEGORIES,
+    MAX_READ_CONCURRENCY,
     READ_CONCURRENCY,
     TIER_RANK,
     Tier,
@@ -76,13 +77,56 @@ def _is_code_uri(uri: str) -> bool:
         return False
 
 
+def _summary_at_start(content: str) -> Optional[str]:
+    """Extract an anchored ``# Summary`` block without a DOTALL regex scan.
+
+    The regex form has to try its lazy ``.*?`` at every character until the next
+    heading or end of file, which costs tens of microseconds on a memory body.
+    This walks the first line and then uses ``str.find("\n#")`` (C speed) to
+    locate the closing heading. Returns ``None`` when the block is not at the
+    start; the caller falls back to the regex search.
+    """
+    newline = content.find("\n")
+    if newline == -1:
+        # The block pattern requires a newline after the Summary line.
+        return None
+    line = content[:newline]
+    hashes = len(line) - len(line.lstrip("#"))
+    if not 1 <= hashes <= 3:
+        return None
+    if line[hashes:].strip(" \t").lower() != "summary":
+        return None
+
+    start = newline + 1
+    if start >= len(content):
+        return ""
+    # A heading directly at the body start means an empty Summary block.
+    k = start
+    while k < len(content) and content[k] == "#" and k - start < 4:
+        k += 1
+    if 1 <= k - start <= 3 and k < len(content) and content[k] in " \t":
+        return ""
+
+    index = content.find("\n#", start)
+    while index != -1:
+        heading = index + 1
+        k = heading
+        while k < len(content) and content[k] == "#" and k - heading < 4:
+            k += 1
+        if 1 <= k - heading <= 3 and k < len(content) and content[k] in " \t":
+            return content[start:index].strip()
+        index = content.find("\n#", index + 1)
+    return content[start:].strip()
+
+
 def extract_summary_section(content: str) -> str:
     """Leading ``# Summary`` block, tolerating the legacy ``Summary:`` prefix."""
     if not content:
         return ""
-    # Memory files put the Summary block first; try the anchored match before
-    # scanning the whole body for a later one.
-    match = _SUMMARY_SECTION.match(content) or _SUMMARY_SECTION.search(content)
+    anchored = _summary_at_start(content)
+    if anchored is not None:
+        return anchored
+    match = _SUMMARY_SECTION.search(content)
     if match:
         return match.group(1).strip()
     inline = _SUMMARY_INLINE.search(content)
@@ -149,7 +193,6 @@ async def prefetch_contents(
     candidates: Sequence[Candidate],
 ) -> Dict[str, str]:
     """Read every candidate body once, concurrently, tolerating failures."""
-    semaphore = asyncio.Semaphore(READ_CONCURRENCY)
     wanted: List[Candidate] = []
     seen: set[str] = set()
     for candidate in candidates:
@@ -158,6 +201,9 @@ async def prefetch_contents(
             continue
         seen.add(uri)
         wanted.append(candidate)
+    # One read per distinct body; overlap the whole batch instead of paying the
+    # default limit on every context request.
+    semaphore = asyncio.Semaphore(min(MAX_READ_CONCURRENCY, max(1, len(wanted))))
 
     async def read_one(candidate: Candidate) -> tuple[str, str]:
         uri = content_uri_for(candidate)

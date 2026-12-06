@@ -3321,11 +3321,54 @@ impl RAGFSBindingClient {
 }
 
 /// Python module definition
+/// Conservative token estimate used by the context assembler.
+///
+/// This mirrors `openviking.utils.token_estimation.estimate_text_tokens`
+/// exactly: ASCII is one quarter-token per byte, CJK ranges are six
+/// quarter-units, other astral characters are eight, and everything else is
+/// one. Keeping the weights in one native function makes Chinese-heavy
+/// context planning cheap without changing the budget contract.
+#[pyfunction]
+fn estimate_text_tokens(text: &str) -> u64 {
+    if text.is_empty() {
+        return 0;
+    }
+    if text.is_ascii() {
+        return (text.len() as u64 + 3) / 4;
+    }
+    let mut units: u64 = 0;
+    for ch in text.chars() {
+        let cp = ch as u32;
+        units += if (0x4E00..=0x9FFF).contains(&cp) {
+            6
+        } else if cp < 0x1100 {
+            1
+        } else if (0x1100..=0x11FF).contains(&cp)
+            || (0x3000..=0x30FF).contains(&cp)
+            || (0x3130..=0x318F).contains(&cp)
+            || (0x31F0..=0x31FF).contains(&cp)
+            || (0x3400..=0x4DBF).contains(&cp)
+            || (0xAC00..=0xD7AF).contains(&cp)
+            || (0xF900..=0xFAFF).contains(&cp)
+            || (0xFF00..=0xFFEF).contains(&cp)
+            || (0x20000..=0x2EBEF).contains(&cp)
+        {
+            6
+        } else if cp > 0xFFFF {
+            8
+        } else {
+            1
+        };
+    }
+    (units + 3) / 4
+}
+
 #[pymodule]
 fn ragfs_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RAGFSBindingClient>()?;
     m.add_class::<privacy::PyPrivacyMatcher>()?;
     m.add_class::<privacy_extractor::PyPrivacyExtractor>()?;
+    m.add_function(wrap_pyfunction!(estimate_text_tokens, m)?)?;
     m.add_function(wrap_pyfunction!(reopen_tracing_file, m)?)?;
 
     // Import the Python business exception so native code raises the same type

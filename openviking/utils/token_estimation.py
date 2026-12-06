@@ -8,13 +8,53 @@ from __future__ import annotations
 from typing import Any
 
 
+_NATIVE_ESTIMATOR: Any = None
+_NATIVE_ESTIMATOR_LOADED = False
+# Below this length the PyO3 call overhead can exceed the Python loop itself;
+# real context fragments are much longer, so the native path pays off there.
+_NATIVE_MIN_CHARS = 64
+
+
+def _load_native_estimator() -> Any:
+    """Load the Rust estimator once, or return None when the extension is absent."""
+    global _NATIVE_ESTIMATOR, _NATIVE_ESTIMATOR_LOADED
+    if _NATIVE_ESTIMATOR_LOADED:
+        return _NATIVE_ESTIMATOR
+    _NATIVE_ESTIMATOR_LOADED = True
+    try:
+        import ragfs_python
+
+        _NATIVE_ESTIMATOR = getattr(ragfs_python, "estimate_text_tokens", None)
+    except Exception:
+        try:
+            from openviking.pyagfs import _load_rust_module
+
+            _NATIVE_ESTIMATOR = getattr(_load_rust_module(), "estimate_text_tokens", None)
+        except Exception:
+            _NATIVE_ESTIMATOR = None
+    return _NATIVE_ESTIMATOR
+
+
 def estimate_text_tokens(text: str | None) -> int:
     """Estimate tokens with a CJK-aware fallback."""
     if not text:
         return 0
     if text.isascii():
         return (len(text) + 3) // 4
+    if len(text) >= _NATIVE_MIN_CHARS:
+        native = _load_native_estimator()
+        if native is not None:
+            try:
+                return int(native(text))
+            except Exception:
+                # Lone surrogates and other non-UTF-8 Python strings fall back to
+                # the pure-Python path so the estimate stays defined.
+                pass
+    return _estimate_text_tokens_py(text)
 
+
+def _estimate_text_tokens_py(text: str) -> int:
+    """Pure-Python implementation; also the oracle for the native fast path."""
     # Count quarter-token units to avoid a float sum and helper calls for every
     # character. The weights remain exactly the same: ordinary BMP characters
     # are 1 unit, CJK characters are 6, and other astral characters are 8.

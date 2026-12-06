@@ -16,3 +16,18 @@ PYTHONPATH=$PWD:$PWD/sdk/python .venv/bin/python \
 
 Use `--filter plan` to run only benchmarks whose name contains `plan`.
 Results and the analysis live in `docs/perf/BASELINE.md`.
+
+Two more reproducible comparisons:
+
+```bash
+# 8-way vs 64-way body prefetch with injected IO latency
+PYTHONPATH=$PWD:$PWD/sdk/python .venv/bin/python \
+  -m benchmark.perf_baseline.batch_read
+
+# old vs new context assembly (python tokens + 8 reads vs rust tokens + 64 reads)
+PYTHONPATH=$PWD:$PWD/sdk/python .venv/bin/python \
+  -m benchmark.perf_baseline.context_pipeline
+```
+
+The native estimator is built by the normal ragfs-python build; without the
+extension the Python fallback keeps the same numbers.

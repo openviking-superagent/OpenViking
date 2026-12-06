@@ -36,6 +36,10 @@ DEFAULT_LIMIT = 10
 MAX_EXCLUDE_URIS = 200
 MAX_PLANNED_QUERIES = 3
 READ_CONCURRENCY = 8
+# Body reads are IO-bound and the candidate list is small (bounded by the token
+# budget), so allow more overlap than the default for a large prefetch while
+# keeping a lid on backend pressure.
+MAX_READ_CONCURRENCY = 64
 OTHER_PEER_OVERFETCH = 4
 # Candidates reranked per served slot, as HierarchicalRetriever.RERANK_CANDIDATE_MULTIPLIER.
 RERANK_CANDIDATE_MULTIPLIER = 2

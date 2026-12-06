@@ -146,3 +146,61 @@ envelope”，要再快只能改数据结构（例如让检索层直接返回已
 
 回归：`tests/retrieve` 118 passed，`tests/parse` 777 passed/1 环境失败，
 `tests/property` 28 passed/1 xfailed。
+
+## 6. Round 2：原生 token 估算 + 批量读正文
+
+第一轮定位到的两个纯 Python 瓶颈，这一轮按“原生 token 估算 + 批量读正文”推进。
+
+### 6.1 原生 token 估算
+
+在 `crates/ragfs-python/src/lib.rs` 增加 `estimate_text_tokens`，权重与
+`openviking/utils/token_estimation.py` 完全一致；Python 侧优先用原生函数，
+扩展不存在或字符串含 lone surrogate 时自动回退纯 Python。
+
+| 基准 | 纯 Python | 原生 | 加速 |
+|---|---:|---:|---:|
+| 估算 100 KB 中文 token | 4,309,115 ns | 125,536 ns | **34.3x** |
+| 截断 100 KB 中文到 800 token | 13,185,726 ns | 665,299 ns | **19.8x** |
+| 估算 100 KB ASCII token | 94 ns | 94 ns | 1.0x（仍走 Python 快路径） |
+
+原生实现用 `chars()` 逐个码点累加，没有改变任何权重；`tests/property/test_token_invariants.py`
+在加载原生扩展的机器上会同时跑原生结果和独立 oracle，20,000 个随机 Unicode 串比对通过。
+
+### 6.2 批量读正文
+
+`prefetch_contents` 原来固定 8 路并发；现在按候选数自适应，上限 64。用注入读延迟的
+假后端测（模拟 AGFS/HTTP 每次读 3–5 ms）：
+
+| 场景 | 8 路 | 64 路 | 加速 |
+|---|---:|---:|---:|
+| 64 条正文，每条 5 ms | 41.3 ms | 5.7 ms | **7.2x** |
+| 200 条正文，每条 3 ms | 78.9 ms | 14.3 ms | **5.5x** |
+
+### 6.3 合起来：一个中文上下文装配请求
+
+200 条中文记忆、每条正文约 2 KB、读延迟 2 ms，跑完整 `prefetch_contents` +
+`plan_entries`（old = 8 路 + Python token + 旧 Summary 正则；new = 64 路 + 原生 token +
+新的 Summary 快路径）：
+
+| 版本 | 耗时 |
+|---|---:|
+| 旧 | 106.1 ms |
+| 新 | 22.9 ms |
+| 加速 | **4.63x** |
+
+500 条候选、3 ms 读延迟：300.6 ms -> 68.1 ms，**4.42x**。
+
+这只是上下文装配这一段。生产请求里向量检索和模型调用通常占大头，整条请求拿不到
+100x；但这一段从“每候选一次正文正则 + 逐字符估算”变成“批量读 + 原生估算”，
+中文场景已经是 4–5x，token 单点 34x。
+
+### 6.4 新增文件
+
+| 文件 | 用途 |
+|---|---|
+| `crates/ragfs-python/src/lib.rs` | 原生 `estimate_text_tokens` |
+| `openviking/utils/token_estimation.py` | 原生优先、纯 Python 回退 |
+| `openviking/retrieve/context_assembler/params.py` | `MAX_READ_CONCURRENCY = 64` |
+| `openviking/retrieve/context_assembler/tiers.py` | 批量读、Summary 无正则快路径 |
+| `benchmark/perf_baseline/batch_read.py` | 批量读基准 |
+| `benchmark/perf_baseline/context_pipeline.py` | 端到端上下文装配基准 |

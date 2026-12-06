@@ -17,6 +17,7 @@ from openviking.core.namespace import AGENT_SKILLS_ROOT, canonical_user_root
 from openviking.core.retrieval_targets import default_target_directories
 from openviking.core.retrieval_types import SearchType
 from openviking.retrieve.context_assembler.params import (
+    MAX_READ_CONCURRENCY,
     MEMORY_CATEGORIES,
     ORIGIN_ORDER,
     OTHER_MEMORY_CATEGORY,
@@ -548,7 +549,7 @@ async def _fill_skill_abstracts(service: Any, candidates: List[Candidate]) -> Li
     ]
     if not wanted:
         return candidates
-    semaphore = asyncio.Semaphore(READ_CONCURRENCY)
+    semaphore = asyncio.Semaphore(min(MAX_READ_CONCURRENCY, max(1, len(wanted))))
 
     async def read_one(index: int) -> Tuple[int, str]:
         candidate = candidates[index]
