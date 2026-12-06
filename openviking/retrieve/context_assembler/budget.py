@@ -93,11 +93,21 @@ def plan_entries(
     max_tokens = max(1, int(max_tokens))
     pins = normalize_detail(detail)
     cap = per_entry_cap(max_tokens, len(candidates))
+    # A candidate is probed once per tier while it is placed, then again by each
+    # upgrade pass. Overview extraction parses the body, so recomputing it is
+    # the dominant cost of planning a large candidate list.
+    tier_cache: Dict[tuple[int, Tier], Optional[str]] = {}
+
+    def cached_tier_text(candidate: Candidate, tier: Tier) -> Optional[str]:
+        key = (id(candidate), tier)
+        if key not in tier_cache:
+            tier_cache[key] = tier_text(candidate, tier, contents=contents)
+        return tier_cache[key]
     slots: List[_Slot] = []
     used = 0
     dropped = 0
     deduped = 0
-    seen_bodies: set[int] = set()
+    seen_bodies: set[str] = set()
 
     def fits_cap(tier: Tier, tokens: int) -> bool:
         # Only the bare URI is exempt — it has no body to cap. No tier is cheap
@@ -109,7 +119,7 @@ def plan_entries(
         start, ceiling = tier_window(candidate, pins.for_category(candidate.category))
         placed: Optional[_Slot] = None
         for tier in _tiers_down_from(candidate, start):
-            text = tier_text(candidate, tier, contents=contents)
+            text = cached_tier_text(candidate, tier)
             if text is None:
                 continue
             entry = _make_entry(candidate, tier, text)
@@ -127,7 +137,9 @@ def plan_entries(
 
         # Dedup on what actually gets injected: two URIs sharing an abstract they
         # are not showing (uri tier) are still two distinct pointers.
-        body_key = hash(placed.entry.text or candidate.base_uri)
+        # Key on the text itself, not its hash: a hash collision would drop a
+        # distinct body silently, and the entry already owns the string.
+        body_key = placed.entry.text or candidate.base_uri
         if body_key in seen_bodies:
             deduped += 1
             continue
@@ -146,7 +158,7 @@ def plan_entries(
                 continue
             if TIER_RANK[target] > TIER_RANK[slot.ceiling]:
                 continue
-            text = tier_text(slot.candidate, target, contents=contents)
+            text = cached_tier_text(slot.candidate, target)
             if text is None:
                 continue
             entry = _make_entry(slot.candidate, target, text)

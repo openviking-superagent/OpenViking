@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from openviking.parse.parsers.code.ast import extract_skeleton_result
 from openviking.parse.parsers.code.ast.providers import supports_code_skeleton
+from openviking.parse.parsers.constants import CODE_EXTENSIONS
 from openviking.retrieve.context_assembler.gather import Candidate
 from openviking.retrieve.context_assembler.params import (
     DEFAULT_TIER,
@@ -61,6 +62,14 @@ def _is_memory_uri(uri: str) -> bool:
 
 
 def _is_code_uri(uri: str) -> bool:
+    # Most context entries are markdown memory/resource files. Probing the code
+    # skeleton registry for those costs a path parse plus a language lookup per
+    # tier attempt, and always comes back false. Gate on the extension first;
+    # extensionless names (Dockerfile, Makefile) still take the full probe.
+    name = filename_from_uri(uri)
+    suffix = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if suffix and f".{suffix}" not in CODE_EXTENSIONS:
+        return False
     try:
         return supports_code_skeleton(uri)
     except Exception:
@@ -71,7 +80,9 @@ def extract_summary_section(content: str) -> str:
     """Leading ``# Summary`` block, tolerating the legacy ``Summary:`` prefix."""
     if not content:
         return ""
-    match = _SUMMARY_SECTION.search(content)
+    # Memory files put the Summary block first; try the anchored match before
+    # scanning the whole body for a later one.
+    match = _SUMMARY_SECTION.match(content) or _SUMMARY_SECTION.search(content)
     if match:
         return match.group(1).strip()
     inline = _SUMMARY_INLINE.search(content)
