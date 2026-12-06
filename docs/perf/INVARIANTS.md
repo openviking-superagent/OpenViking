@@ -215,3 +215,12 @@ embedding、PDF、Feishu、storage transfer 等）。它们的回归仍靠原有
 | I25 | `normalize_search_tags` 输出小写、每个 key 唯一、幂等；`merge_search_tags` 按 key 覆盖且保持首次出现顺序 | 属性测试 300 例 |
 
 这三条对应 vector id 迁移、事件时间衰减参数校验、搜索标签合并三类历史修复。
+
+## G. Round 4 第二批
+
+| 编号 | 不变量 | 状态 |
+|---|---|---|
+| I26 | collection description 编码/解码后 base 与 embedding metadata 原样恢复（空 base 用默认描述） | 属性测试 200 例 |
+| I27 | `_truncate_abstract_bytes` 输出 UTF-8 不超过 50,000 字节、幂等、未超限时原样返回 | 属性测试 300 例 |
+| I28 | `rate_limit_retry_delay` 落在指数退避值的 0.8–1.2 倍抖动区间内 | 属性测试 200 例 |
+| I29 | `_normalize_metric_error_code` 只返回长度 ≤64、字符集 `[A-Za-z0-9_.-]` 的低基数 code | 属性测试 300 例 |

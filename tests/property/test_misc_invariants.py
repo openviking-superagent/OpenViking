@@ -331,3 +331,67 @@ def test_search_tags_normalize_and_merge_by_key(tags: list[str]) -> None:
     merged = merge_search_tags(normalized, tags)
     assert len([tag.split("=", 1)[0] for tag in merged]) == len(set(tag.split("=", 1)[0] for tag in merged))
     assert merged == merge_search_tags(normalized, tags)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    base=st.text(max_size=60).filter(lambda value: "<!-- openviking:embedding" not in value),
+    meta=st.dictionaries(
+        st.from_regex(r"[a-z_]{1,10}", fullmatch=True),
+        st.one_of(st.text(max_size=20), st.integers(-10, 10), st.booleans()),
+        max_size=6,
+    ),
+)
+def test_collection_description_roundtrip(base: str, meta: dict) -> None:
+    from openviking.storage.collection_schemas import (
+        _decode_collection_description,
+        _encode_collection_description,
+    )
+
+    encoded = _encode_collection_description(base, meta)
+    decoded_base, decoded_meta = _decode_collection_description(encoded)
+
+    assert decoded_base == (base or "Unified context collection").strip()
+    assert decoded_meta == meta
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.text(max_size=2000))
+def test_abstract_truncation_respects_byte_limit(text: str) -> None:
+    from openviking.utils.embedding_utils import _truncate_abstract_bytes
+
+    truncated = _truncate_abstract_bytes(text)
+
+    assert len(truncated.encode("utf-8")) <= 50_000
+    assert truncated == _truncate_abstract_bytes(truncated)
+    if len(text.encode("utf-8")) <= 50_000:
+        assert truncated == text
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.integers(1, 50))
+def test_rate_limit_delay_stays_in_jitter_band(attempt: int) -> None:
+    from openviking.utils.model_retry import (
+        RATE_LIMIT_RETRY_BASE_DELAY_SECONDS,
+        RATE_LIMIT_RETRY_MAX_DELAY_SECONDS,
+        rate_limit_retry_delay,
+    )
+
+    delay = rate_limit_retry_delay(attempt)
+    base = min(
+        RATE_LIMIT_RETRY_MAX_DELAY_SECONDS,
+        RATE_LIMIT_RETRY_BASE_DELAY_SECONDS * (2 ** max(0, attempt - 1)),
+    )
+    assert 0.8 * base <= delay <= 1.2 * base
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.one_of(st.none(), st.integers(-10, 700), st.text(max_size=80)))
+def test_metric_error_code_is_low_cardinality(value) -> None:
+    from openviking.utils.model_retry import _normalize_metric_error_code
+
+    code = _normalize_metric_error_code(value)
+
+    if code is not None:
+        assert len(code) <= 64
+        assert re.fullmatch(r"[A-Za-z0-9_.-]+", code)
