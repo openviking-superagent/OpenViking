@@ -98,3 +98,24 @@
 
 如果目标是“运行时快 100 倍”，删代码不是主要手段；`BASELINE.md` 第 4 节列了
 真正的结构性瓶颈。删代码的主要收益是减少维护面和启动 import 成本，不是检索延迟。
+
+## 5. Round 3：删一半的可执行选项（需要 owner 选一个）
+
+运行时 Python 245k 行，半数是 122k。只删死代码最多 1k，离目标差两个数量级；
+要继续只能删功能或删非运行时资产。下面按“删什么、少多少、坏什么”列清楚：
+
+| 方案 | 删除范围 | 约少行数 | 会失去什么 |
+|---|---|---:|---|
+| A 可选子系统 | `session/train`、`metrics`、`eval`、`observability`、`scheduling`、`telemetry`、`privacy`、`ttl`、`usage_reporter`、`crypto`、`connector` | 45k | 训练数据、指标、评测、可观测、调度、隐私、TTL、用量上报、加密、连接器 |
+| B 非本地后端 | `storage/vectordb_adapters` 里的远程 adapter、旧 `storage/vectordb` 远程 project/service | 约 20k | 只能连本地向量库，不能再接 VikingDB/OpenGauss/HTTP |
+| C 非核心解析/服务 | `parse/accessors` 里的 Feishu/Git/HTTP/Office、`server/oauth`、`server/account_stores` 的部分 | 约 25k | 少一批导入源和账号/鉴权方式 |
+| D 非运行时资产 | `docs/` + `examples/` + `web-studio/` 源码 | 约 685k | 文档、示例、Studio 构建；运行时还能跑，但“什么都别弄坏”不成立 |
+| E 核心子系统 | `storage`（56k）、`session`（40k）、`server`（29k）、`parse`（22k）任选一到两个 | 40–100k | 直接砍产品能力 |
+
+A+B+C 加起来约 90k，还差 32k 才到 122k；要过线必须再动一个核心子系统（E），
+或者把 `bot/`（83k，独立 VikingBot）也算进代码库。
+
+我的建议：如果目标是“运行时更轻、维护面更小”，先做 A+B（约 65k），
+再把 `session/train` 和旧远程 project 的测试一起删，保留 `storage/session/server/parse`
+的核心路径；这样不会碰检索、记忆、HTTP API 和解析主链路。要真到 50%，需要
+owner 明确“哪些产品能力可以不要”，否则只能停在 65k 左右。
