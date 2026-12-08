@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  DSH_BRIDGE_PATH, assertDshNodeVersion, assertSupportedDshVersion, dshCommand, sanitizeDshEnv, writeDshPatch,
+  DSH_BRIDGE_PATH, assertDshNodeVersion, assertSupportedDshVersion, dshCommand, dshLaunch, sanitizeDshEnv, writeDshPatch,
 } from '../src/dsh-runtime.mjs';
 import { DshBridgeFramer } from '../src/dsh-bridge/protocol.mjs';
 // The detach policy belongs to the platform adapter, exactly as in the product
@@ -49,7 +49,9 @@ function versionProbe(bin, timeoutMs) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(bin, ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      // A managed install is a JavaScript entry; probe it the way the product does.
+      const launch = dshLaunch(bin, ['--version']);
+      child = spawn(launch.command, launch.args, { stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) {
       resolve({ error });
       return;
@@ -404,3 +406,4 @@ export async function startLiveDsh({
     async hello() { return rpc('superagent/hello'); },
   };
 }
+

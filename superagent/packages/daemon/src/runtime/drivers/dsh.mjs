@@ -9,7 +9,7 @@ import { dshHostHome } from '../../dsh-config.mjs';
 import {
   assertDshNodeVersion, assertSupportedDshVersion, bridgeHelloSupports,
   DSH_BRIDGE_DAEMON_METHODS, DSH_DEFAULT_MODEL, DSH_EFFORTS,
-  dshProfilePatchHash, dshVersionText, parseDshModel,
+  dshLaunch, dshProfilePatchHash, dshVersionText, parseDshModel,
   retryDshNotReady, sanitizeDshEnv,
 } from '../../dsh-runtime.mjs';
 import { compatibleModelEffort } from '../../runtime-catalog.mjs';
@@ -178,7 +178,8 @@ export function createDshDriver({ config, logger, host, timeouts, probe }) {
     id: 'dsh', policyVersion: 'dsh-shared-host-v1', clearsEffort: true, needsReload: dirty,
     async preflight() {
       assertDshNodeVersion();
-      const answer = await probe(config.dshBin || 'dsh', ['--version'], environment());
+      const launch = dshLaunch(config.dshBin || 'dsh', ['--version']);
+      const answer = await probe(launch.command, launch.args, environment());
       version = dshVersionText(answer.stdout, answer.stderr);
       if (version) assertSupportedDshVersion(version);
       await dshHost(config).prepare();
@@ -205,10 +206,13 @@ export function createDshDriver({ config, logger, host, timeouts, probe }) {
       const attached = link;
       const { model } = attached.requested;
       let { effort } = attached.requested;
-      const hello = await request(attached, 'superagent/hello', {});
+      // The first frames wait for the host to start, so they get the startup
+      // budget rather than the shorter control timeout: a cold DSH host on a
+      // busy machine takes far longer than an established session would.
+      const hello = await request(attached, 'superagent/hello', {}, timeouts.startTimeoutMs);
       if (!bridgeHelloSupports(hello, DSH_BRIDGE_DAEMON_METHODS)) throw new Error('incompatible DSH SDK bridge');
       try {
-        const info = await request(attached, 'superagent/llm/model/info', parseDshModel(model));
+        const info = await request(attached, 'superagent/llm/model/info', parseDshModel(model), timeouts.startTimeoutMs);
         const entry = { id: model, isDefault: true, effortsKnown: true,
           efforts: (info?.reasoning?.efforts ?? []).map(item => item.id).filter(id => DSH_EFFORTS.includes(id)) };
         attached.models = [entry];
@@ -285,3 +289,5 @@ export function createDshDriver({ config, logger, host, timeouts, probe }) {
     },
   };
 }
+
+
