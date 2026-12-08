@@ -7,7 +7,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnDetached, terminateProcessTree } from '../platform/index.mjs';
-import { sanitizeDshEnv, dshProfilePatchHash } from '../dsh-runtime.mjs';
+import { sanitizeDshEnv, dshProfilePatchHash, dshLaunch } from '../dsh-runtime.mjs';
 import { agentCliCommands } from '../agent-clis.mjs';
 import { agentToolEnv } from '../actions/api.mjs';
 import { dshSkillDirectories, dshHostHome } from '../dsh-config.mjs';
@@ -78,7 +78,8 @@ export class DshHost {
     ]), { mode: 0o600 });
     this.profileReady = false;
     this.profileHash = dshProfilePatchHash(this.config);
-    const child = this.spawnHost(this.config.dshBin || 'dsh', ['--profile', 'sdk', '--patch', patch], {
+    const launch = dshLaunch(this.config.dshBin || 'dsh', ['--profile', 'sdk', '--patch', patch]);
+    const child = this.spawnHost(launch.command, launch.args, {
       cwd: this.config.workspace, env: this.environment(),
       shell: false, detached: spawnDetached, stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -161,3 +162,4 @@ export async function closeDshHost(config) {
   const key = path.resolve(config.dataDir);
   await hosts.get(key)?.close(); hosts.delete(key);
 }
+

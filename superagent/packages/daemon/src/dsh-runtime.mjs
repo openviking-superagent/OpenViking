@@ -251,9 +251,17 @@ export function escapeDshTemplate(text) {
   return String(text ?? '').replaceAll('{{', '{\u2060{');
 }
 
+// A managed install is a JavaScript entry: run it with the Node OVSA ships
+// instead of executing the file, which fails on Windows and needs the
+// executable bit elsewhere. Anything else starts as given, so a PATH shim or a
+// Desktop launcher keeps working.
+export function dshLaunch(bin, args) {
+  return /\.[cm]?js$/i.test(bin) ? { command: process.execPath, args: [bin, ...args] } : { command: bin, args };
+}
+
 export function dshCommand({ bin = 'dsh', patchPath }) {
   if (!patchPath) throw new Error('dsh patchPath is required');
-  return { command: bin, args: ['--profile', 'sdk', '--patch', patchPath] };
+  return dshLaunch(bin, ['--profile', 'sdk', '--patch', patchPath]);
 }
 
 // JSON is a YAML subset. Keeping this file generated and private prevents a
