@@ -26,7 +26,13 @@ const MUTATIONS = [
     fix: '4af797f9f',
     bug: 'a failed open/resume leaves its bind reserved, so a retry always answers "already bound"',
     file: 'src/dsh-client.mjs',
-    find: 'if (bound || (bindAttempted && error?.rpcTimeout === true)) await this._abandon(error);',
+    // The rollback line appears twice (a sealed lease and a failed one); the
+    // comment above it is what makes this mutation target the failed path the
+    // property drives. A find that is not unique would leave the other copy in
+    // place and the mutation would be a no-op.
+    find: `      // refused bind (validation, duplicate) is never abandoned: that record
+      // may belong to the retry this one collided with.
+      if (bound || (bindAttempted && error?.rpcTimeout === true)) await this._abandon(error);`,
     replace: '',
     test: 'dsh-property-core.test.mjs',
     property: 'bind rollback',
@@ -293,6 +299,12 @@ function main() {
       const original = fs.readFileSync(file, 'utf8');
       if (!original.includes(mutation.find)) {
         report.push({ ...mutation, applied: false, red: false, reason: 'mutation target not found' });
+        continue;
+      }
+      // One replacement only: a target that occurs twice would be mutated in
+      // one place and reported as if the whole fix were removed.
+      if (original.split(mutation.find).length > 2) {
+        report.push({ ...mutation, applied: false, red: false, reason: 'mutation target is not unique' });
         continue;
       }
       fs.writeFileSync(file, original.replace(mutation.find, mutation.replace));
